@@ -12,6 +12,42 @@ from src.prompt_security import UNTRUSTED_CONTEXT_POLICY, untrusted_context_mess
 
 logger = logging.getLogger(__name__)
 
+def _clean_search_query(message: str, max_len: int = 200) -> str:
+    """Strip fenced code blocks from a user message while preserving inline
+    code text, producing a clean web-search query.
+
+    When chat-mode web search is enabled the raw user prompt is passed
+    directly as the search query.  Pasted prompts containing fenced code
+    blocks leak into the query string and produce poor results (issue
+    #4547).  Rather than using regex (which is brittle and strips inline
+    code content like ``git reset`` from the query), we render the message
+    to HTML via ``markdown`` and parse it with ``BeautifulSoup`` so that:
+
+    * ``<pre>`` blocks (fenced / indented code) are removed entirely.
+    * ``<code>`` elements (inline code) are preserved as plain text.
+
+    Both libraries are already project dependencies.
+    """
+    import markdown as _md
+    from bs4 import BeautifulSoup as _BS
+
+    html = _md.markdown(message, extensions=["fenced_code"])
+    soup = _BS(html, "html.parser")
+
+    # Remove fenced / indented code blocks.
+    for pre in soup.find_all("pre"):
+        pre.decompose()
+
+    # Preserve inline code by unwrapping <code> to text.
+    for code in soup.find_all("code"):
+        code.replace_with(code.get_text())
+
+    text = soup.get_text(" ", strip=True)
+    text = re.sub(r"\s+", " ", text)
+    return text[:max_len]
+
+
+
 # ── Stopwords & tokenizer ──
 
 _STOPWORDS = frozenset(
@@ -281,7 +317,7 @@ class ChatProcessor:
         if use_web:
             try:
                 web_context, web_sources = comprehensive_web_search(
-                    message, time_filter=time_filter, return_sources=True
+                    _clean_search_query(message), time_filter=time_filter, return_sources=True
                 )
                 preface.append(untrusted_context_message("web search results", web_context))
             except Exception as e:
