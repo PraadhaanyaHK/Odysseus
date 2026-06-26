@@ -13,20 +13,37 @@ from src.prompt_security import UNTRUSTED_CONTEXT_POLICY, untrusted_context_mess
 logger = logging.getLogger(__name__)
 
 def _clean_search_query(message: str, max_len: int = 200) -> str:
-    """Strip markdown fences, code blocks, and formatting artifacts from a
-    user message to produce a clean web-search query.
+    """Strip fenced code blocks from a user message while preserving inline
+    code text, producing a clean web-search query.
 
     When chat-mode web search is enabled the raw user prompt is passed
     directly as the search query.  Pasted prompts containing fenced code
-    blocks, inline backticks, and blank lines leak into the query string
-    and produce poor results (issue #4547).  This helper strips those
-    artifacts and truncates to *max_len* characters.
+    blocks leak into the query string and produce poor results (issue
+    #4547).  Rather than using regex (which is brittle and strips inline
+    code content like ``git reset`` from the query), we render the message
+    to HTML via ``markdown`` and parse it with ``BeautifulSoup`` so that:
+
+    * ``<pre>`` blocks (fenced / indented code) are removed entirely.
+    * ``<code>`` elements (inline code) are preserved as plain text.
+
+    Both libraries are already project dependencies.
     """
-    text = re.sub(r"```\n[\s\S]*?\n```", "", message)
-    text = re.sub(r"```[\s\S]*?```", "", text)
-    text = re.sub(r"`[^`]+`", "", text)
-    text = re.sub(r"\n{2,}", " ", text)
-    text = re.sub(r"\s+", " ", text).strip()
+    import markdown as _md
+    from bs4 import BeautifulSoup as _BS
+
+    html = _md.markdown(message, extensions=["fenced_code"])
+    soup = _BS(html, "html.parser")
+
+    # Remove fenced / indented code blocks.
+    for pre in soup.find_all("pre"):
+        pre.decompose()
+
+    # Preserve inline code by unwrapping <code> to text.
+    for code in soup.find_all("code"):
+        code.replace_with(code.get_text())
+
+    text = soup.get_text(" ", strip=True)
+    text = re.sub(r"\s+", " ", text)
     return text[:max_len]
 
 
