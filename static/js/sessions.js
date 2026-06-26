@@ -1597,6 +1597,11 @@ export async function selectSession(id, { keepSidebar = false } = {}) {
       if (navToken !== _sessionNavToken || currentSessionId !== id) return;
       msgHistory = data.history || [];
       modelName = data.model || null;
+      // Store the total message count so the "load older" pager can
+      // compute correct offsets (the backend returns most-recent when
+      // no offset is given, so the pager needs to count backward from
+      // the end of the array).
+      window._historyTotal = data.total || 0;
       // The model returned by /api/history is the authoritative one the
       // backend will use for this session. Write it back into the cached
       // session meta and refresh the picker so the displayed model can
